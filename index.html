@@ -5,6 +5,8 @@
 <title>راديو</title>
 <meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'>
 <meta name='theme-color' content='#0b1020'>
+<link rel='manifest' href='manifest.json'>
+<link rel='icon' href='icon.svg'>
 <style>
 :root{--ac:#ffb347;--ac2:#ff6b6b;--tx:#f1f5f9;--mu:#94a3b8;--cd:rgba(255,255,255,.07)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -26,7 +28,9 @@ h1{text-align:center;font-size:22px;margin:6px 0 14px}
 .ct{display:flex;direction:ltr;justify-content:center;align-items:center;gap:22px;margin:14px 0}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .sb{width:50px;height:50px;border-radius:50%;background:var(--cd);font-size:18px}
-#pp{width:76px;height:76px;border-radius:50%;background:linear-gradient(135deg,var(--ac),var(--ac2));font-size:30px;color:#fff;box-shadow:0 8px 24px rgba(255,107,107,.4)}
+#pp{width:80px;height:80px;border-radius:50%;background:#334155;font-size:34px;color:#94a3b8;transition:.25s}
+#pp.w{background:linear-gradient(135deg,var(--ac),var(--ac2));color:#fff;box-shadow:0 8px 28px rgba(255,107,107,.5)}
+.lb{font-size:12px;color:var(--mu);margin-top:-6px;margin-bottom:8px}
 input[type=range]{width:100%;accent-color:var(--ac)}
 .tabs{display:flex;gap:8px;overflow-x:auto;padding:16px 0 8px;scrollbar-width:none}
 .tabs button{white-space:nowrap;padding:9px 16px;border-radius:20px;background:var(--cd);font-size:14px}
@@ -53,7 +57,8 @@ details button{width:100%;background:linear-gradient(135deg,var(--ac),var(--ac2)
 <div class='eq'><b></b><b></b><b></b><b></b><b></b></div>
 <div id='nm'>اختر محطة</div>
 <div id='st'>اضغط على أي محطة للتشغيل</div>
-<div class='ct'><button class='sb' id='pv'>⏮</button><button id='pp'>▶</button><button class='sb' id='nx'>⏭</button></div>
+<div class='ct'><button class='sb' id='pv'>⏮</button><button id='pp'>⏻</button><button class='sb' id='nx'>⏭</button></div>
+<div class='lb' id='lb'>زر التشغيل والإطفاء</div>
 <input type='range' id='vol' min='0' max='1' step='0.05' value='1'>
 </div>
 <div class='tabs' id='tabs'></div>
@@ -65,7 +70,7 @@ details button{width:100%;background:linear-gradient(135deg,var(--ac),var(--ac2)
 <button id='ab'>إضافة</button>
 </details>
 </div>
-<audio id='au'></audio>
+<audio id='au' playsinline></audio>
 <script>
 var $=function(i){return document.getElementById(i)};
 var API=['https://de1.api.radio-browser.info','https://nl1.api.radio-browser.info','https://at1.api.radio-browser.info'];
@@ -74,6 +79,7 @@ var TABS=[['fav','❤️ المفضلة'],['top','⭐ مختارة'],['quran','�
 function ld(k){try{return JSON.parse(localStorage.getItem(k)||'[]')}catch(e){return[]}}
 function sv(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 var fav=ld('fav'),cus=ld('cus'),st={list:[],tab:'top',now:null};
+var want=false,retry=0;
 var a=$('au');
 async function api(p){for(var i=0;i<API.length;i++){try{var r=await fetch(API[i]+p);if(r.ok)return await r.json()}catch(e){}}return null}
 function norm(arr){var seen={},o=[];(arr||[]).forEach(function(s){var u=s.url_resolved||'',n=(s.name||'').trim();if(u.indexOf('https://')!==0||!n||seen[n])return;seen[n]=1;o.push({n:n,u:u,c:s.country||'',i:(s.favicon&&s.favicon.indexOf('https://')===0)?s.favicon:''})});return o}
@@ -112,27 +118,46 @@ function draw(){
 }
 function toggleFav(s){if(isFav(s.u))fav=fav.filter(function(f){return f.u!==s.u});else fav.push(s);sv('fav',fav)}
 function idx(){if(!st.now)return -1;for(var i=0;i<st.list.length;i++)if(st.list[i].u===st.now.u)return i;return -1}
-function play(i){
- var s=st.list[i];if(!s)return;st.now=s;
+function setMS(s){
+ if(!('mediaSession' in navigator))return;
+ try{navigator.mediaSession.metadata=new MediaMetadata({title:s.n,artist:'راديو',artwork:s.i?[{src:s.i}]:[]})}catch(e){}
+}
+function start(s){
+ want=true;retry=0;st.now=s;sv('last',s);
  $('nm').textContent=s.n;$('st').textContent='جاري الاتصال...';
+ $('pp').classList.add('w');
  var dc=$('dc');dc.textContent='📻';
  if(s.i){var im=new Image();im.onload=function(){dc.textContent='';dc.appendChild(im)};im.src=s.i}
- a.src=s.u;a.play().catch(function(){$('st').textContent='تعذر تشغيل المحطة، جرب غيرها'});
- if('mediaSession' in navigator){try{navigator.mediaSession.metadata=new MediaMetadata({title:s.n,artist:'راديو'});navigator.mediaSession.setActionHandler('nexttrack',nxt);navigator.mediaSession.setActionHandler('previoustrack',prv)}catch(e){}}
- draw();
+ a.src=s.u;a.play().catch(function(){});
+ setMS(s);
 }
+function stop(){
+ want=false;a.pause();a.removeAttribute('src');a.load();
+ $('st').textContent='مطفأ';$('pp').classList.remove('w');$('pl').classList.remove('on');
+ if('mediaSession' in navigator){try{navigator.mediaSession.playbackState='none'}catch(e){}}
+}
+function play(i){var s=st.list[i];if(!s)return;start(s);draw()}
 function nxt(){if(st.list.length)play((idx()+1)%st.list.length)}
 function prv(){if(st.list.length)play((idx()-1+st.list.length)%st.list.length)}
-a.onplaying=function(){$('st').textContent='يعمل الآن';$('pp').textContent='⏸';$('pl').classList.add('on')};
-a.onpause=function(){$('pp').textContent='▶';$('pl').classList.remove('on')};
-a.onerror=function(){$('st').textContent='المحطة لا تعمل حالياً، جرب غيرها';$('pl').classList.remove('on')};
-$('pp').onclick=function(){if(!st.now){play(0);return}if(a.paused)a.play();else a.pause()};
+function drop(){
+ if(!want)return;
+ if(retry<4){retry++;$('st').textContent='إعادة الاتصال...';setTimeout(function(){if(want&&st.now){a.src=st.now.u;a.play().catch(function(){})}},2500)}
+ else{want=false;$('pp').classList.remove('w');$('pl').classList.remove('on');$('st').textContent='المحطة لا تعمل حالياً، جرب غيرها'}
+}
+a.onplaying=function(){retry=0;$('st').textContent='يعمل الآن';$('pl').classList.add('on');if('mediaSession' in navigator){try{navigator.mediaSession.playbackState='playing'}catch(e){}}};
+a.onwaiting=function(){if(want)$('st').textContent='جاري التحميل...'};
+a.onerror=drop;a.onended=drop;a.onstalled=function(){if(want&&a.paused)drop()};
+$('pp').onclick=function(){if(want)stop();else if(st.now)start(st.now);else if(st.list.length)play(0)};
 $('nx').onclick=nxt;$('pv').onclick=prv;
 $('vol').oninput=function(e){a.volume=e.target.value};
+if('mediaSession' in navigator){
+ var H=function(n,f){try{navigator.mediaSession.setActionHandler(n,f)}catch(e){}};
+ H('play',function(){if(st.now)start(st.now)});H('pause',stop);H('stop',stop);H('nexttrack',nxt);H('previoustrack',prv);
+}
 var tm;
 $('sr').oninput=function(e){
  clearTimeout(tm);var v=e.target.value.trim();
- if(!v){load(st.tab);return}
+ if(!v){load(st.tab||'top');return}
  tm=setTimeout(async function(){
   msg('جاري البحث...');
   var d=await api(B+'name='+encodeURIComponent(v));
@@ -147,6 +172,8 @@ $('ab').onclick=function(){
  cus.push({n:n,u:u,c:'مضافة'});sv('cus',cus);
  $('an').value='';$('au2').value='';load('top');
 };
+try{var lt=JSON.parse(localStorage.getItem('last')||'null');if(lt&&lt.u){st.now=lt;$('nm').textContent=lt.n;$('st').textContent='مطفأ - اضغط ⏻ للتشغيل'}}catch(e){}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(function(){});
 load('top');
 </script>
 </body>
